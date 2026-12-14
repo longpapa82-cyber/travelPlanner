@@ -22,6 +22,7 @@ import { AdminService } from './admin.service';
 import { AuditService } from './audit.service';
 import { AnnouncementService } from './announcement.service';
 import { ApiUsageService } from './api-usage.service';
+import { StoreReviewsService } from './store-reviews.service';
 import { AuditAction } from './entities/audit-log.entity';
 import { CreateErrorLogDto } from './dto/create-error-log.dto';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
@@ -39,6 +40,7 @@ export class AdminController {
     private readonly auditService: AuditService,
     private readonly announcementService: AnnouncementService,
     private readonly apiUsageService: ApiUsageService,
+    private readonly storeReviewsService: StoreReviewsService,
   ) {}
 
   @Get('users/stats')
@@ -186,6 +188,38 @@ export class AdminController {
   @Patch('announcements/:id/unpublish')
   unpublishAnnouncement(@Param('id', ParseUUIDPipe) id: string) {
     return this.announcementService.unpublish(id);
+  }
+
+  // ── Store reviews (aiSoftSale 관리 시스템이 조회·응답 키는 Supabase RPC 동형) ──
+
+  @Get('reviews/stats')
+  getReviewStats() {
+    return this.storeReviewsService.stats();
+  }
+
+  @Get('reviews')
+  getReviews(
+    @Query('platform') platform?: string,
+    @Query('minRating') minRating?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    // 🔴 H-3: `+v || default`(falsy 폭탄) 금지 — minRating=0·limit=0이 기본값으로 날아감.
+    const num = (v?: string) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    return this.storeReviewsService.list({
+      platform,
+      minRating: num(minRating),
+      limit: num(limit) ?? 20,
+      offset: num(offset) ?? 0,
+    });
+  }
+
+  @Post('reviews/collect')
+  collectReviews() {
+    return this.storeReviewsService.collectStoreReviews();
   }
 }
 
