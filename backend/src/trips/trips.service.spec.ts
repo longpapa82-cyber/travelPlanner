@@ -259,6 +259,17 @@ describe('TripsService', () => {
     timezoneService = module.get(TimezoneService);
     weatherService = module.get(WeatherService);
     tripStatusScheduler = module.get(TripStatusScheduler);
+
+    // findOne()'s public-trip fallback now uses a query builder with an expiry
+    // predicate. Default it to a chainable stub resolving to null so the
+    // ownership-isolation tests still exercise "public fallback finds nothing".
+    // Tests needing a found public trip can override getOne().
+    (tripRepository.createQueryBuilder as jest.Mock).mockReturnValue({
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(null),
+    });
   });
 
   afterEach(() => {

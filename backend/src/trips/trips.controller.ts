@@ -128,8 +128,11 @@ export class TripsController {
    * Railway 프록시와 무관하게 독립적 HTTP 요청으로 안정적 동작.
    */
   @Get('job-status/:jobId')
-  getJobStatus(@Param('jobId') jobId: string) {
-    return this.jobsService.getJob(jobId);
+  getJobStatus(
+    @CurrentUser('userId') userId: string,
+    @Param('jobId') jobId: string,
+  ) {
+    return this.jobsService.getJobForUser(jobId, userId);
   }
 
   /**

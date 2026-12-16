@@ -1,7 +1,7 @@
 import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Repository, And, MoreThanOrEqual, LessThan } from 'typeorm';
 import { Trip, TripStatus } from './entities/trip.entity';
 import { AIService } from './services/ai.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -212,7 +212,10 @@ export class TripStatusScheduler {
       const departingTrips = await this.tripRepository.find({
         where: {
           status: TripStatus.UPCOMING,
-          startDate: Between(tomorrow, dayAfter),
+          // Half-open [tomorrow, dayAfter): a `date` column with Between()
+          // is inclusive on BOTH ends, so it also matched day-after-tomorrow
+          // (early + duplicate reminder). Match exactly the "tomorrow" date.
+          startDate: And(MoreThanOrEqual(tomorrow), LessThan(dayAfter)),
         },
       });
 

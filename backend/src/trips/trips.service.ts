@@ -940,11 +940,20 @@ export class TripsService {
     }
 
     if (!trip) {
-      // Allow read-only access to public trips (for social feed detail view)
-      trip = await this.tripRepository.findOne({
-        where: { id, isPublic: true },
-        relations: ['itineraries'],
-      });
+      // Allow read-only access to public trips (for social feed detail view).
+      // A share link sets isPublic=true WITH a shareExpiresAt; once that lapses
+      // the trip must stop being readable here, matching the dedicated
+      // getSharedTrip() expiry check. A NULL expiry = permanently public.
+      trip = await this.tripRepository
+        .createQueryBuilder('trip')
+        .leftJoinAndSelect('trip.itineraries', 'itineraries')
+        .where('trip.id = :id', { id })
+        .andWhere('trip.isPublic = :isPublic', { isPublic: true })
+        .andWhere(
+          '(trip.shareExpiresAt IS NULL OR trip.shareExpiresAt > :now)',
+          { now: new Date() },
+        )
+        .getOne();
       // Public trips without collaboration are view-only
       userRole = 'viewer';
     }
@@ -1002,6 +1011,21 @@ export class TripsService {
 
     // Update trip
     Object.assign(trip, updateTripDto);
+
+    // Validate the MERGED date range. The DTO's cross-field @IsAfterDate only
+    // fires when both dates are in the patch, so a startDate-only PATCH could
+    // otherwise move the start past the existing end and persist an inverted
+    // range (corrupting status/export/weather/scheduling).
+    if (trip.startDate && trip.endDate) {
+      const start = new Date(trip.startDate);
+      const end = new Date(trip.endDate);
+      if (start.getTime() > end.getTime()) {
+        throw new BadRequestException(
+          'endDate must be on or after startDate',
+        );
+      }
+    }
+
     await this.tripRepository.save(trip);
 
     return this.findOne(userId, id);
@@ -1275,6 +1299,11 @@ export class TripsService {
       longitude: addActivityDto.longitude,
       estimatedDuration: addActivityDto.estimatedDuration,
       estimatedCost: addActivityDto.estimatedCost,
+      // actualCost/currency are accepted by AddActivityDto and stored on
+      // Activity; omitting them here silently dropped user-entered spending and
+      // skewed getUserStats() (which falls back to estimatedCost).
+      actualCost: addActivityDto.actualCost,
+      currency: addActivityDto.currency,
       type: addActivityDto.type || 'other',
     };
 
