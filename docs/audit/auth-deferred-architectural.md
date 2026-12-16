@@ -1,16 +1,21 @@
 # auth/ — Deferred architectural findings (design-first)
 
-These findings from `auth-review.md` are **not** fixed in commit `3e069833`. They touch the
-authentication architecture and carry regression risk, so they need a design pass + focused
-tests before implementation. Severity as assessed by the review.
+These findings from `auth-review.md` touch the authentication architecture and carry regression
+risk, so they need a design pass + focused tests before implementation. Severity as assessed by
+the review.
 
-## CRITICAL
-- **2FA-pending JWTs accepted as full access tokens** (`jwt.strategy.ts`, `auth.service.ts:305`).
-  Needs an explicit per-token `purpose`/audience allowlist validated at every auth boundary.
+## ✅ RESOLVED
+- **CRITICAL — 2FA-pending JWTs accepted as full access tokens** → FIXED in commit `e2de4317`
+  (JWT `purpose`-claim gate: default-deny allowlist in JwtStrategy + JwtAuthGuard). The related
+  **HIGH — OptionalJwtAuthGuard leaks restricted identities** was closed in the same change
+  (non-access tokens are anonymized). Full suite 618/618. Backward-compatible (absent purpose ≡
+  access). See the "JWT purpose" model in `auth/constants/auth-error-codes.ts`.
 
-## HIGH
+## HIGH (still deferred)
 - **OAuth login bypasses enabled local 2FA** (`auth.service.ts:769`). Centralize the
-  post-primary-auth 2FA decision for both password and OAuth paths.
+  post-primary-auth 2FA decision for both password and OAuth paths. NOTE: the backend purpose
+  model is now in place; this remaining piece needs a social-login **response-contract change
+  (requiresTwoFactor/tempToken) + frontend handling**, which is why it stays deferred.
 - **OAuth state validation never rejects invalid callbacks** (`auth.controller.ts:396`;
   guards). Require server-issued, expiring, single-use state for every provider/platform;
   remove legacy/mobile bypasses; PKCE for mobile.
