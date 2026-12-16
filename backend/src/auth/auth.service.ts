@@ -39,6 +39,7 @@ import { detectPlatform } from '../common/utils/platform-detector';
 import {
   AUTH_ERROR_CODES,
   JWT_SCOPE_PENDING_VERIFICATION,
+  JWT_PURPOSE,
 } from './constants/auth-error-codes';
 
 export interface OAuthUserData {
@@ -324,7 +325,13 @@ export class AuthService {
     // Check if 2FA is enabled
     if (user.isTwoFactorEnabled) {
       const tempToken = await this.jwtService.signAsync(
-        { sub: user.id, type: '2fa-pending' },
+        // purpose is the new source of truth; `type` kept for back-compat with
+        // the existing verifyTwoFactorLogin() check during rollout.
+        {
+          sub: user.id,
+          type: '2fa-pending',
+          purpose: JWT_PURPOSE.TWO_FACTOR_CHALLENGE,
+        },
         {
           secret: this.configService.get<string>('jwt.secret'),
           expiresIn: '5m',
@@ -1366,10 +1373,16 @@ export class AuthService {
       this.configService.get<string>('jwt.refreshExpiresIn') || '30d';
 
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync(payload as any, {
-        secret: this.configService.get<string>('jwt.secret'),
-        expiresIn: this.configService.get<string>('jwt.expiresIn') as any,
-      }),
+      // Access token carries purpose=access so guards can distinguish it from
+      // 2FA-challenge / pending-verification tokens signed with the same secret.
+      this.jwtService.signAsync(
+        { ...payload, purpose: JWT_PURPOSE.ACCESS } as any,
+        {
+          secret: this.configService.get<string>('jwt.secret'),
+          expiresIn: this.configService.get<string>('jwt.expiresIn') as any,
+        },
+      ),
+      // Refresh token uses a SEPARATE secret and is outside the purpose scheme.
       this.jwtService.signAsync({ ...payload, jti } as any, {
         secret: this.configService.get<string>('jwt.refreshSecret'),
         expiresIn: refreshExpiresIn as any,
@@ -1405,6 +1418,7 @@ export class AuthService {
         sub: userId,
         email,
         scope: JWT_SCOPE_PENDING_VERIFICATION,
+        purpose: JWT_PURPOSE.PENDING_VERIFICATION,
       },
       {
         secret: this.configService.get<string>('jwt.secret'),

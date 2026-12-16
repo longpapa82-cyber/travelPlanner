@@ -219,11 +219,12 @@ describe('AuthService', () => {
 
       expect(jwtService.signAsync).toHaveBeenCalledTimes(1);
       expect(jwtService.signAsync).toHaveBeenCalledWith(
-        {
+        expect.objectContaining({
           sub: mockUser.id,
           email: mockUser.email,
           scope: 'pending_verification',
-        },
+          purpose: 'pending_verification',
+        }),
         { secret: 'test-secret', expiresIn: '15m' },
       );
     });
@@ -888,14 +889,19 @@ describe('AuthService', () => {
         sub: verifiedUser.id,
         email: verifiedUser.email,
       };
+      // Access token carries purpose=access (new); refresh token must NOT
+      // (it uses a separate secret and is outside the purpose scheme).
       expect(jwtService.signAsync).toHaveBeenCalledWith(
-        expectedPayload,
+        expect.objectContaining({ ...expectedPayload, purpose: 'access' }),
         expect.objectContaining({ secret: 'test-secret' }),
       );
-      expect(jwtService.signAsync).toHaveBeenCalledWith(
-        expect.objectContaining(expectedPayload),
-        expect.objectContaining({ secret: 'test-refresh-secret' }),
+      const refreshCall = jwtService.signAsync.mock.calls.find(
+        (c: any[]) => c[1]?.secret === 'test-refresh-secret',
       );
+      expect(refreshCall?.[0]).toEqual(
+        expect.objectContaining(expectedPayload),
+      );
+      expect(refreshCall?.[0]).not.toHaveProperty('purpose');
     });
 
     it('should generate tokens in parallel using Promise.all', async () => {

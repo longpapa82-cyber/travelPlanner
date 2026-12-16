@@ -1,10 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { JWT_SCOPE_PENDING_VERIFICATION } from '../constants/auth-error-codes';
+import { JWT_PURPOSE } from '../constants/auth-error-codes';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  handleRequest<TUser = { scope?: string }>(
+  handleRequest<TUser = { purpose?: string }>(
     err: unknown,
     user: TUser | false,
     _info: unknown,
@@ -14,12 +14,16 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
         (err as Error) || new UnauthorizedException('Authentication required')
       );
     }
-    // V112 fix #3: pending_verification tokens must not unlock normal endpoints.
-    // Only PendingVerificationGuard accepts them.
-    const scope = (user as { scope?: string }).scope;
-    if (scope === JWT_SCOPE_PENDING_VERIFICATION) {
+    // Default-deny on token purpose: only a full ACCESS token unlocks normal
+    // endpoints. This rejects both 2FA-challenge tokens (the CRITICAL 2FA
+    // bypass — a 2fa-pending token was previously accepted here) and
+    // pending-verification resume tokens. JwtStrategy maps a legacy token with
+    // no explicit purpose to ACCESS, so tokens issued before this change still
+    // work.
+    const purpose = (user as { purpose?: string }).purpose;
+    if (purpose !== JWT_PURPOSE.ACCESS) {
       throw new UnauthorizedException(
-        'Pending-verification token cannot access this endpoint',
+        'This endpoint requires a full access token',
       );
     }
     return user;
