@@ -11,7 +11,7 @@ import { DataSource } from 'typeorm';
 import { ErrorLog } from '../../admin/entities/error-log.entity';
 import { detectPlatform } from '../utils/platform-detector';
 import { isExpectedFlowErrorName } from '../services/expected-flow-errors';
-import { maskPii } from '../utils/sanitize';
+import { maskBounded } from '../utils/sanitize';
 
 /**
  * Global exception filter that:
@@ -170,13 +170,17 @@ export class AllExceptionsFilter extends BaseExceptionFilter {
           userId: jwtUser?.userId,
           userEmail: jwtUser?.email,
           // E13: mask PII (email/JWT/credential kv) in free-text before persist.
-          errorMessage: maskPii(errorMessage.slice(0, 500)),
+          // maskBounded redacts the (ReDoS-capped) full input THEN truncates,
+          // so a token near the storage limit is still masked.
+          errorMessage: maskBounded(errorMessage, 500),
           errorName:
             exception instanceof Error
               ? exception.name?.slice(0, 100)
               : undefined,
           stackTrace:
-            exception instanceof Error ? maskPii(exception.stack) : undefined,
+            exception instanceof Error
+              ? maskBounded(exception.stack, 4096)
+              : undefined,
           severity: this.getSeverity(status),
           platform: detectPlatform(ua),
           screen: `${request.method} ${request.path}`.slice(0, 200),
