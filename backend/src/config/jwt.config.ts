@@ -3,14 +3,33 @@ import { Logger } from '@nestjs/common';
 
 const logger = new Logger('JwtConfig');
 
+// Known development placeholders — must never be accepted as production keys.
+const DEV_SECRET_PLACEHOLDERS = new Set(['dev-secret-key', 'dev-refresh-secret']);
+const MIN_PROD_SECRET_LEN = 16;
+
+function assertProdSecret(name: string, value: string | undefined): void {
+  const v = (value ?? '').trim();
+  if (!v) {
+    throw new Error(`${name} must be set (non-empty) in production`);
+  }
+  if (DEV_SECRET_PLACEHOLDERS.has(v)) {
+    throw new Error(`${name} must not use the known development placeholder`);
+  }
+  if (v.length < MIN_PROD_SECRET_LEN) {
+    throw new Error(
+      `${name} must be at least ${MIN_PROD_SECRET_LEN} characters in production`,
+    );
+  }
+}
+
 export default registerAs('jwt', () => {
   const isProd = process.env.NODE_ENV === 'production';
 
-  if (isProd && !process.env.JWT_SECRET) {
-    throw new Error('JWT_SECRET must be set in production');
-  }
-  if (isProd && !process.env.JWT_REFRESH_SECRET) {
-    throw new Error('JWT_REFRESH_SECRET must be set in production');
+  if (isProd) {
+    // Presence-only truthiness let a single space or the published dev default
+    // through. Require a non-blank, sufficiently long, non-placeholder secret.
+    assertProdSecret('JWT_SECRET', process.env.JWT_SECRET);
+    assertProdSecret('JWT_REFRESH_SECRET', process.env.JWT_REFRESH_SECRET);
   }
 
   if (!isProd && !process.env.JWT_SECRET) {

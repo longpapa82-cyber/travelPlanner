@@ -6,6 +6,7 @@ import {
   HttpStatus,
   UseGuards,
   Req,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -16,6 +17,8 @@ import { Request } from 'express';
 
 @Controller('analytics')
 export class EventsController {
+  private readonly logger = new Logger(EventsController.name);
+
   constructor(
     @InjectRepository(AnalyticsEvent)
     private readonly eventRepo: Repository<AnalyticsEvent>,
@@ -43,8 +46,15 @@ export class EventsController {
       }),
     );
 
-    await this.eventRepo.save(entities).catch(() => {
-      // Best-effort — don't fail the request
+    // Best-effort — telemetry must not 500 the beacon — but surface the failure
+    // instead of swallowing it silently (dropped events were previously
+    // indistinguishable from a successful insert).
+    await this.eventRepo.save(entities).catch((err: unknown) => {
+      this.logger.warn(
+        `Dropped ${entities.length} analytics events (save failed): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     });
   }
 }

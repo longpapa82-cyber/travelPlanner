@@ -31,6 +31,13 @@ export interface JobData {
 }
 
 /**
+ * Client-facing projection of JobData returned by the polling endpoint.
+ * Deliberately omits `userId` and `abortController` so internal state is never
+ * serialized to a caller.
+ */
+export type JobStatusView = Omit<JobData, 'userId' | 'abortController'>;
+
+/**
  * JobsService - 인메모리 작업 저장소
  *
  * SSE의 Railway 프록시 버퍼링 문제를 해결하기 위해 폴링 방식 사용.
@@ -172,6 +179,37 @@ export class JobsService {
       throw new NotFoundException(`Job not found: ${jobId}`);
     }
     return job;
+  }
+
+  /**
+   * Owner-checked status lookup for the polling endpoint.
+   *
+   * The raw getJob() exposes the owner id and the internal AbortController and
+   * performs no caller check — any authenticated user who learns another user's
+   * jobId could read it. This variant enforces ownership (mirroring cancelJob)
+   * and returns only the fields a client needs, so internal state never leaks.
+   */
+  getJobForUser(jobId: string, userId: string): JobStatusView {
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      this.logger.warn(`Job not found: ${jobId}`);
+      throw new NotFoundException(`Job not found: ${jobId}`);
+    }
+    if (job.userId && job.userId !== userId) {
+      this.logger.warn(
+        `User ${userId} attempted to read job ${jobId} owned by ${job.userId}`,
+      );
+      throw new ForbiddenException('Cannot read another user’s job');
+    }
+    return {
+      jobId: job.jobId,
+      status: job.status,
+      progress: job.progress,
+      tripId: job.tripId,
+      error: job.error,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+    };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { Global, Injectable, Logger, Module } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ErrorLog } from '../../admin/entities/error-log.entity';
-import { maskPii } from '../utils/sanitize';
+import { maskBounded } from '../utils/sanitize';
 
 /**
  * Centralized error-log persistence.
@@ -66,9 +66,10 @@ export async function persistErrorLog(
       userId: ctx.userId,
       userEmail: ctx.userEmail,
       // E13: mask PII (email/JWT/credential kv) in free-text before persisting.
-      errorMessage: maskPii(extractMessage(err).slice(0, 500)),
+      // maskBounded redacts the (ReDoS-capped) full input THEN truncates.
+      errorMessage: maskBounded(extractMessage(err), 500),
       errorName: err instanceof Error ? err.name?.slice(0, 100) : undefined,
-      stackTrace: err instanceof Error ? maskPii(err.stack) : undefined,
+      stackTrace: err instanceof Error ? maskBounded(err.stack, 4096) : undefined,
       severity: ctx.severity ?? 'error',
       platform: ctx.platform,
       screen: ctx.source.slice(0, 200),

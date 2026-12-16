@@ -72,3 +72,29 @@ export const maskPii = (value: unknown): string | undefined => {
     .replace(SECRET_KV_RE, (_m, key: string) => `${key}=[redacted]`)
     .replace(EMAIL_RE, (_m, first: string) => `${first}***@***`);
 };
+
+/**
+ * Pre-mask input size cap (chars). The EMAIL_RE scan is super-linear on
+ * adversarial input (measured ~27ms @ 8K chars, ~107ms @ 16K), so an
+ * unbounded error stack fed to maskPii could block the event loop (ReDoS).
+ * 4096 keeps the worst case well under ~10ms while staying far larger than any
+ * legitimate error message or stack line.
+ */
+const MASK_INPUT_CAP = 4096;
+
+/**
+ * Redact PII, then truncate to `storeLen` for the DB column — in THAT order.
+ *
+ * Doing maskPii(x.slice(0, storeLen)) truncates first, which can sever a JWT
+ * (or email/secret) so its pattern no longer matches and the partial token is
+ * stored verbatim. This masks the full (capped) input first, then applies the
+ * storage limit, so a token straddling the storage boundary is still redacted.
+ * The input is capped at MASK_INPUT_CAP before masking to bound ReDoS cost.
+ */
+export const maskBounded = (
+  value: unknown,
+  storeLen: number,
+): string | undefined => {
+  if (typeof value !== 'string') return value as undefined;
+  return maskPii(value.slice(0, MASK_INPUT_CAP))?.slice(0, storeLen);
+};

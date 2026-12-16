@@ -44,7 +44,54 @@ describe('JwtStrategy', () => {
       email: 'test@example.com',
       isEmailVerified: true,
       scope: 'full',
+      // no explicit purpose + non-pending scope → derived ACCESS (back-compat)
+      purpose: 'access',
     });
+  });
+
+  it('derives purpose=2fa_challenge from a legacy 2fa-pending token', async () => {
+    usersService.findByIdOrNull.mockResolvedValue({
+      id: 'user-1',
+      isEmailVerified: true,
+    });
+
+    const result = await strategy.validate({
+      sub: 'user-1',
+      email: 'test@example.com',
+      type: '2fa-pending',
+    });
+
+    expect((result as { purpose?: string }).purpose).toBe('2fa_challenge');
+  });
+
+  it('derives purpose=pending_verification from the legacy scope', async () => {
+    usersService.findByIdOrNull.mockResolvedValue({
+      id: 'user-1',
+      isEmailVerified: false,
+    });
+
+    const result = await strategy.validate({
+      sub: 'user-1',
+      email: 'test@example.com',
+      scope: 'pending_verification',
+    });
+
+    expect((result as { purpose?: string }).purpose).toBe('pending_verification');
+  });
+
+  it('honors an explicit purpose claim over legacy markers', async () => {
+    usersService.findByIdOrNull.mockResolvedValue({
+      id: 'user-1',
+      isEmailVerified: true,
+    });
+
+    const result = await strategy.validate({
+      sub: 'user-1',
+      email: 'test@example.com',
+      purpose: 'access',
+    });
+
+    expect((result as { purpose?: string }).purpose).toBe('access');
   });
 
   it('throws UnauthorizedException (not 404) when the subject no longer exists', async () => {

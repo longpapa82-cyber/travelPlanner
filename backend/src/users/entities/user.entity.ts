@@ -68,23 +68,27 @@ export class User {
   @Column({ default: false })
   isEmailVerified: boolean;
 
+  // `| null` so these credential columns can be explicitly CLEARED (set to
+  // NULL) on consumption. TypeORM omits `undefined` from UPDATE SET, which
+  // would leave a used reset/verification token or disabled-2FA secret in the
+  // row — set null, not undefined, to actually clear them.
   @Column({ type: 'varchar', nullable: true, select: false })
-  emailVerificationToken?: string;
+  emailVerificationToken?: string | null;
 
   @Column({ type: 'timestamp', nullable: true })
-  emailVerificationExpiry?: Date;
+  emailVerificationExpiry?: Date | null;
 
   @Column({ type: 'int', default: 0 })
   emailVerificationAttempts: number;
 
   @Column({ type: 'timestamp', nullable: true })
-  lastVerificationSentAt?: Date;
+  lastVerificationSentAt?: Date | null;
 
   @Column({ type: 'varchar', nullable: true, select: false })
-  passwordResetToken?: string;
+  passwordResetToken?: string | null;
 
   @Column({ type: 'timestamp', nullable: true })
-  passwordResetExpiry?: Date;
+  passwordResetExpiry?: Date | null;
 
   @Column({ type: 'int', default: 0 })
   passwordResetAttempts: number;
@@ -93,13 +97,13 @@ export class User {
   isTwoFactorEnabled: boolean;
 
   @Column({ type: 'varchar', nullable: true, select: false })
-  twoFactorSecret?: string;
+  twoFactorSecret?: string | null;
 
   @Column({ type: 'simple-array', nullable: true, select: false })
-  twoFactorBackupCodes?: string[];
+  twoFactorBackupCodes?: string[] | null;
 
   @Column({ type: 'varchar', nullable: true, select: false })
-  pushToken?: string;
+  pushToken?: string | null;
 
   @Column({ type: 'jsonb', nullable: true })
   travelPreferences?: {

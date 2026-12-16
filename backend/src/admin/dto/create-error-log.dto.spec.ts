@@ -38,6 +38,42 @@ describe('CreateErrorLogDto — E13 PII 마스킹', () => {
     expect(dto.stackTrace).toContain('b***@***');
     expect(dto.stackTrace).toContain('password=[redacted]');
   });
+
+  it('breadcrumb 문자열 값의 이메일·시크릿·JWT를 마스킹한다', async () => {
+    const { dto, errors } = await validateDto({
+      errorMessage: 'boom',
+      breadcrumbs: [
+        { msg: 'user carol@example.com retried', token: 'password=secret1' },
+      ],
+    });
+    expect(errors).toHaveLength(0);
+    const bc = dto.breadcrumbs?.[0] as Record<string, string>;
+    expect(bc.msg).toContain('c***@***');
+    expect(bc.msg).not.toContain('carol@example.com');
+    expect(bc.token).toContain('password=[redacted]');
+  });
+
+  it('breadcrumb 중첩 객체(직렬화) 내부 PII도 마스킹한다', async () => {
+    const { dto, errors } = await validateDto({
+      errorMessage: 'boom',
+      breadcrumbs: [{ ctx: { email: 'dave@test.io', pw: 'password=hunter2' } }],
+    });
+    expect(errors).toHaveLength(0);
+    const bc = dto.breadcrumbs?.[0] as Record<string, string>;
+    expect(bc.ctx).not.toContain('dave@test.io');
+    expect(bc.ctx).toContain('password=[redacted]');
+  });
+
+  it('routeName·screen의 PII도 마스킹한다', async () => {
+    const { dto, errors } = await validateDto({
+      errorMessage: 'boom',
+      routeName: '/reset?token=abc&user=erin@example.com',
+      screen: 'password=leaked',
+    });
+    expect(errors).toHaveLength(0);
+    expect(dto.routeName).toContain('e***@***');
+    expect(dto.screen).toContain('password=[redacted]');
+  });
 });
 
 describe('CreateErrorLogDto — E03 stackTrace 타입 계약', () => {

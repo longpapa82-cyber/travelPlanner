@@ -45,11 +45,20 @@ export class PremiumGuard implements CanActivate {
       (!user.subscriptionExpiresAt ||
         new Date(user.subscriptionExpiresAt) > new Date());
 
-    // Cache result
+    // Cache result. For a time-bounded subscription, cap a positive entry's TTL
+    // at the remaining entitlement so premium access cannot survive the actual
+    // expiry by up to PREMIUM_CACHE_TTL. A null expiry means lifetime premium —
+    // the full TTL is correct there.
+    let ttl = PREMIUM_CACHE_TTL;
+    if (isPremium && user?.subscriptionExpiresAt) {
+      const remainingMs =
+        new Date(user.subscriptionExpiresAt).getTime() - Date.now();
+      ttl = Math.max(1000, Math.min(PREMIUM_CACHE_TTL, remainingMs));
+    }
     await this.cacheManager.set(
       `premium:${userId}`,
       isPremium ? 'true' : 'false',
-      PREMIUM_CACHE_TTL,
+      ttl,
     );
 
     if (!isPremium) {
