@@ -156,10 +156,12 @@ export class UsersService {
     await this.userRepository.update(existing.id, {
       passwordHash,
       name: data.name,
-      emailVerificationToken: undefined,
-      emailVerificationExpiry: undefined,
+      // null (not undefined): TypeORM omits undefined from the UPDATE SET, so
+      // undefined would leave stale verification state on the refreshed row.
+      emailVerificationToken: null,
+      emailVerificationExpiry: null,
       emailVerificationAttempts: 0,
-      lastVerificationSentAt: undefined,
+      lastVerificationSentAt: null,
     });
 
     return this.findById(existing.id);
@@ -760,8 +762,8 @@ export class UsersService {
     // Success
     await this.userRepository.update(userId, {
       isEmailVerified: true,
-      emailVerificationToken: undefined,
-      emailVerificationExpiry: undefined,
+      emailVerificationToken: null,
+      emailVerificationExpiry: null,
       emailVerificationAttempts: 0,
     });
 
@@ -823,8 +825,8 @@ export class UsersService {
 
     await this.userRepository.update(user.id, {
       isEmailVerified: true,
-      emailVerificationToken: undefined,
-      emailVerificationExpiry: undefined,
+      emailVerificationToken: null,
+      emailVerificationExpiry: null,
     });
 
     return this.findProfileById(user.id);
@@ -939,8 +941,8 @@ export class UsersService {
       if (user.passwordResetAttempts >= 5) {
         // Invalidate token after too many attempts
         await queryRunner.manager.update(User, user.id, {
-          passwordResetToken: undefined,
-          passwordResetExpiry: undefined,
+          passwordResetToken: null,
+          passwordResetExpiry: null,
           passwordResetAttempts: 0,
         });
         await queryRunner.commitTransaction();
@@ -959,11 +961,13 @@ export class UsersService {
 
       const newHash = await bcrypt.hash(newPassword, 12);
 
-      // Atomically update password and invalidate token
+      // Atomically update password and invalidate token. null (not undefined):
+      // TypeORM omits undefined from UPDATE SET, which left the used reset
+      // token in the row and allowed the same link to reset the password again.
       await queryRunner.manager.update(User, user.id, {
         passwordHash: newHash,
-        passwordResetToken: undefined,
-        passwordResetExpiry: undefined,
+        passwordResetToken: null,
+        passwordResetExpiry: null,
         passwordResetAttempts: 0, // Reset counter on success
       });
 
@@ -1024,8 +1028,10 @@ export class UsersService {
   async disableTwoFactor(userId: string): Promise<void> {
     await this.userRepository.update(userId, {
       isTwoFactorEnabled: false,
-      twoFactorSecret: undefined,
-      twoFactorBackupCodes: undefined,
+      // null (not undefined): clear the secret + backup codes from the row,
+      // otherwise disabled 2FA leaves reusable credential material stored.
+      twoFactorSecret: null,
+      twoFactorBackupCodes: null,
     });
   }
 

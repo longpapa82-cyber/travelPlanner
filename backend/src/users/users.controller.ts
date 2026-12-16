@@ -14,6 +14,7 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -38,11 +39,28 @@ import { validateImageMagicBytes } from '../common/utils/file-validation';
 
 @Controller('users')
 export class UsersController {
+  private readonly logger = new Logger(UsersController.name);
+
   constructor(
     private readonly usersService: UsersService,
     private readonly auditService: AuditService,
     private readonly imageService: ImageService,
   ) {}
+
+  /**
+   * Fire-and-forget security audit write that LOGS failures instead of
+   * swallowing them. Call AFTER the audited operation succeeds so a failed
+   * attempt is never recorded as a completed action.
+   */
+  private auditSafe(userId: string, action: AuditAction): void {
+    this.auditService.log({ userId, action }).catch((err: unknown) => {
+      this.logger.warn(
+        `Audit log write failed for ${action}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    });
+  }
 
   @UseGuards(JwtAuthGuard)
   @Get('me')
@@ -132,9 +150,7 @@ export class UsersController {
       dto.newPassword,
       lang,
     );
-    this.auditService
-      .log({ userId, action: AuditAction.PASSWORD_CHANGE })
-      .catch(() => {});
+    this.auditSafe(userId, AuditAction.PASSWORD_CHANGE);
     return result;
   }
 
@@ -160,9 +176,7 @@ export class UsersController {
   @Post('me/export')
   async exportData(@CurrentUser('userId') userId: string) {
     const data = await this.usersService.exportUserData(userId);
-    this.auditService
-      .log({ userId, action: AuditAction.DATA_EXPORT })
-      .catch(() => {});
+    this.auditSafe(userId, AuditAction.DATA_EXPORT);
     return data;
   }
 
@@ -174,10 +188,11 @@ export class UsersController {
     @Body() dto: DeleteAccountDto,
     @Headers('accept-language') acceptLanguage?: string,
   ) {
-    this.auditService
-      .log({ userId, action: AuditAction.ACCOUNT_DELETE })
-      .catch(() => {});
+    // Audit AFTER the destructive op succeeds. Logging before remove() meant a
+    // wrong-password rejection still recorded a completed ACCOUNT_DELETE,
+    // corrupting the security audit trail.
     await this.usersService.remove(userId, dto.password);
+    this.auditSafe(userId, AuditAction.ACCOUNT_DELETE);
     return { message: t('account.deleted', parseLang(acceptLanguage)) };
   }
 
