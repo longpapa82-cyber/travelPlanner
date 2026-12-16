@@ -121,7 +121,10 @@ export class NotificationsService {
   }
 
   async removePushToken(userId: string) {
-    await this.userRepository.update(userId, { pushToken: undefined });
+    // null, not undefined: TypeORM omits undefined from UPDATE SET (here it
+    // would raise UpdateValuesMissingError — the only field), so the token was
+    // never actually cleared on unregister/logout/opt-out.
+    await this.userRepository.update(userId, { pushToken: null });
   }
 
   private async sendPushToUser(

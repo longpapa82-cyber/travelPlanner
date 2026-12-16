@@ -38,11 +38,17 @@ const logger = new Logger('EmailModule');
           };
         }
 
+        const secure = configService.get<boolean>('email.secure');
         return {
           transport: {
             host: configService.get<string>('email.host'),
             port: configService.get<number>('email.port'),
-            secure: configService.get<boolean>('email.secure'),
+            secure,
+            // When not using implicit TLS (secure=false, e.g. port 587), demand
+            // STARTTLS instead of opportunistic upgrade — Nodemailer then
+            // refuses to send over plaintext if the server omits STARTTLS,
+            // rather than silently authenticating unencrypted.
+            requireTLS: !secure,
             auth: {
               user: smtpUser,
               pass: configService.get<string>('email.pass'),

@@ -302,11 +302,13 @@ describe('NotificationsService', () => {
   });
 
   describe('removePushToken', () => {
-    it('should clear user push token', async () => {
+    it('should clear user push token (null, so TypeORM emits the SET)', async () => {
       await service.removePushToken('user-1');
 
+      // null — not undefined, which TypeORM omits from UPDATE SET and would
+      // leave the token in the row (and raise UpdateValuesMissingError here).
       expect(mockUserRepo.update).toHaveBeenCalledWith('user-1', {
-        pushToken: undefined,
+        pushToken: null,
       });
     });
   });

@@ -103,7 +103,7 @@ export class User {
   twoFactorBackupCodes?: string[] | null;
 
   @Column({ type: 'varchar', nullable: true, select: false })
-  pushToken?: string;
+  pushToken?: string | null;
 
   @Column({ type: 'jsonb', nullable: true })
   travelPreferences?: {
