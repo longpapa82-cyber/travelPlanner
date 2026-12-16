@@ -37,14 +37,19 @@ const sanitizeBreadcrumbs = (
       for (const [k, v] of entries) {
         const safeKey = String(k).slice(0, MAX_BREADCRUMB_KEY_LEN);
         if (typeof v === 'string') {
-          out[safeKey] = v.slice(0, MAX_BREADCRUMB_VALUE_LEN);
+          // Mask BEFORE truncating so a JWT/secret/email isn't chopped past the
+          // point its pattern matches. Previously breadcrumbs were only
+          // truncated, so credentials/PII in context survived (E13 masked only
+          // errorMessage/stackTrace, not breadcrumbs/routeName).
+          out[safeKey] = (maskPii(v) ?? v).slice(0, MAX_BREADCRUMB_VALUE_LEN);
         } else if (v == null || ['number', 'boolean'].includes(typeof v)) {
           out[safeKey] = v;
         } else {
-          // Nested objects are stringified + truncated so the JSONB column
-          // never receives an unbounded structure.
+          // Nested objects are stringified, masked, then truncated so the JSONB
+          // column never receives an unbounded structure or raw secrets.
           try {
-            out[safeKey] = JSON.stringify(v).slice(0, MAX_BREADCRUMB_VALUE_LEN);
+            const serialized = maskPii(JSON.stringify(v)) ?? JSON.stringify(v);
+            out[safeKey] = serialized.slice(0, MAX_BREADCRUMB_VALUE_LEN);
           } catch {
             out[safeKey] = '[unserializable]';
           }
@@ -93,6 +98,7 @@ export class CreateErrorLogDto {
   stackTrace?: string;
 
   @IsOptional()
+  @Transform(({ value }) => maskPii(value) ?? value)
   @IsString()
   @MaxLength(200)
   screen?: string;
@@ -119,6 +125,7 @@ export class CreateErrorLogDto {
   errorName?: string;
 
   @IsOptional()
+  @Transform(({ value }) => maskPii(value) ?? value)
   @IsString()
   @MaxLength(150)
   routeName?: string;
