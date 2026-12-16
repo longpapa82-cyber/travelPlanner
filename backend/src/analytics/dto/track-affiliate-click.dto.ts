@@ -1,19 +1,27 @@
 import {
   IsString,
+  IsNotEmpty,
   IsOptional,
   IsInt,
   IsUrl,
+  IsUUID,
   IsDateString,
   Min,
+  Max,
+  MaxLength,
   IsObject,
 } from 'class-validator';
 
+// DTO bounds mirror the affiliate_clicks column limits so an oversized value is
+// a clear 400 at the boundary instead of a DB truncation / swallowed 500.
 export class TrackAffiliateClickDto {
   /**
    * 제휴 파트너
    * @example 'booking'
    */
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(50) // column varchar(50)
   provider: string;
 
   /**
@@ -22,6 +30,7 @@ export class TrackAffiliateClickDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(255) // column varchar(255)
   destination?: string;
 
   /**
@@ -47,6 +56,7 @@ export class TrackAffiliateClickDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(100) // realistic cap; column is int
   travelers?: number;
 
   /**
@@ -55,6 +65,7 @@ export class TrackAffiliateClickDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(100) // column varchar(100)
   trackingId?: string;
 
   /**
@@ -69,13 +80,14 @@ export class TrackAffiliateClickDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(2048) // column is text; bound to a sane URL length
   referrer?: string;
 
   /**
    * 연관된 여행 ID
    */
   @IsOptional()
-  @IsString()
+  @IsUUID() // column uuid FK — reject non-UUID before the DB rejects it
   tripId?: string;
 
   /**

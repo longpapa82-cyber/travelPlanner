@@ -5,6 +5,7 @@ import { AffiliateClick } from './entities/affiliate-click.entity';
 import { TrackAffiliateClickDto } from './dto/track-affiliate-click.dto';
 import { Request } from 'express';
 import { getErrorMessage } from '../common/types/request.types';
+import { safeForLog, maskPii } from '../common/utils/sanitize';
 
 export interface AffiliateStats {
   provider: string;
@@ -62,8 +63,10 @@ export class AffiliateService {
 
       const saved = await this.affiliateClickRepository.save(click);
 
+      // provider/destination are user-submitted — strip CR/LF/control chars
+      // (log-line forging) and redact PII before logging.
       this.logger.log(
-        `Tracked affiliate click: ${dto.provider} - ${dto.destination || 'N/A'}`,
+        `Tracked affiliate click: ${safeForLog(maskPii(dto.provider), 50)} - ${safeForLog(maskPii(dto.destination) || 'N/A', 100)}`,
       );
 
       return saved;
