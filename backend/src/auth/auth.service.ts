@@ -211,6 +211,13 @@ export class AuthService {
   private readonly LOGIN_MAX_ATTEMPTS = 10;
   private readonly LOGIN_LOCKOUT_TTL = 15 * 60 * 1000; // 15 minutes
 
+  // otplib's verifySync defaults epochTolerance to 0 (accepts ONLY the current
+  // 30s step), so a code displayed near a step boundary — or a client whose
+  // clock drifts a few seconds — is rejected even though it was just shown.
+  // 30 => ±1 step (the RFC 6238 recommendation). Unit matches otplib 13.x
+  // epochTolerance semantics. Applied to EVERY verifySync call below.
+  private readonly TOTP_EPOCH_TOLERANCE = 30;
+
   async login(
     loginDto: LoginDto,
     userAgent?: string,
@@ -242,7 +249,13 @@ export class AuthService {
           action: AuditAction.LOGIN_FAILED,
           metadata: { reason: 'user_not_found' },
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          // Security-event audit writes are fire-and-forget, but a silent drop
+          // hides attack/recovery signals. Surface the failure (no PII/tokens).
+          this.logger.warn(
+            `Audit log write failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
       throw new UnauthorizedException({
         code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
         message: t('auth.invalid.credentials', lang),
@@ -262,7 +275,13 @@ export class AuthService {
           action: AuditAction.LOGIN_FAILED,
           metadata: { reason: 'invalid_password' },
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          // Security-event audit writes are fire-and-forget, but a silent drop
+          // hides attack/recovery signals. Surface the failure (no PII/tokens).
+          this.logger.warn(
+            `Audit log write failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
       throw new UnauthorizedException({
         code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
         message: t('auth.invalid.credentials', lang),
@@ -430,7 +449,13 @@ export class AuthService {
           action: AuditAction.LOGIN_FAILED,
           metadata: { reason: `reauth_invalid_${method}` },
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          // Security-event audit writes are fire-and-forget, but a silent drop
+          // hides attack/recovery signals. Surface the failure (no PII/tokens).
+          this.logger.warn(
+            `Audit log write failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
       throw new UnauthorizedException({
         code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
         message: t('auth.invalid.credentials', lang),
@@ -461,7 +486,13 @@ export class AuthService {
 
     // TOTP first (verifySync throws on non-numeric input — e.g. a backup code).
     try {
-      if (verifySync({ token: code, secret: user.twoFactorSecret }).valid) {
+      if (
+        verifySync({
+          token: code,
+          secret: user.twoFactorSecret,
+          epochTolerance: this.TOTP_EPOCH_TOLERANCE,
+        }).valid
+      ) {
         return true;
       }
     } catch {
@@ -586,25 +617,38 @@ export class AuthService {
   }
 
   async logout(refreshToken: string): Promise<{ message: string }> {
+    let payload: (TokenPayload & { jti?: string }) | null = null;
     try {
-      const payload = await this.jwtService.verifyAsync<
+      payload = await this.jwtService.verifyAsync<
         TokenPayload & { jti?: string }
       >(refreshToken, {
         secret: this.configService.get<string>('jwt.refreshSecret'),
       });
-
-      if (payload.jti) {
-        await this.cacheManager.del(`refresh:${payload.jti}`);
-      }
-      // Audit log: logout
-      this.auditService
-        .log({ userId: payload.sub, action: AuditAction.LOGOUT })
-        .catch((err) => {
-          this.logger.warn(`Failed to update login metadata: ${err.message}`);
-        });
     } catch {
-      // Token already expired or invalid — still succeed logout
+      // Token already expired or invalid — nothing to revoke; still succeed logout.
+      return { message: 'Logged out' };
     }
+
+    // Revocation failures are security-relevant: a live refresh token surviving
+    // logout is a phantom-logout. Do NOT let the del() failure hide inside the
+    // token-validation catch above — surface it so ops can detect it.
+    if (payload.jti) {
+      try {
+        await this.cacheManager.del(`refresh:${payload.jti}`);
+      } catch (err) {
+        this.logger.error(
+          `Logout revocation failed for jti=${payload.jti} user=${payload.sub}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+    // Audit log: logout
+    this.auditService
+      .log({ userId: payload.sub, action: AuditAction.LOGOUT })
+      .catch((err) => {
+        this.logger.warn(`Failed to update login metadata: ${err.message}`);
+      });
     return { message: 'Logged out' };
   }
 
@@ -1054,7 +1098,13 @@ export class AuthService {
     if (user?.id) {
       this.auditService
         .log({ userId: user.id, action: AuditAction.PASSWORD_RESET })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          // Security-event audit writes are fire-and-forget, but a silent drop
+          // hides attack/recovery signals. Surface the failure (no PII/tokens).
+          this.logger.warn(
+            `Audit log write failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
     }
     return { message: t('password.reset.success', lang) };
   }
@@ -1091,6 +1141,7 @@ export class AuthService {
     const result = verifySync({
       token: code,
       secret: user.twoFactorSecret,
+      epochTolerance: this.TOTP_EPOCH_TOLERANCE,
     });
 
     if (!result.valid) {
@@ -1127,6 +1178,7 @@ export class AuthService {
     const result = verifySync({
       token: code,
       secret: user.twoFactorSecret!,
+      epochTolerance: this.TOTP_EPOCH_TOLERANCE,
     });
 
     if (!result.valid) {
@@ -1184,6 +1236,7 @@ export class AuthService {
       const totpResult = verifySync({
         token: code,
         secret: user.twoFactorSecret!,
+        epochTolerance: this.TOTP_EPOCH_TOLERANCE,
       });
       isValid = totpResult.valid;
     } catch {
@@ -1276,6 +1329,7 @@ export class AuthService {
     const result = verifySync({
       token: code,
       secret: user.twoFactorSecret!,
+      epochTolerance: this.TOTP_EPOCH_TOLERANCE,
     });
 
     if (!result.valid) {
