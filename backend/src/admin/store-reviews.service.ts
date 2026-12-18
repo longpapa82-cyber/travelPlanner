@@ -19,7 +19,7 @@ import { StoreReview } from './entities/store-review.entity';
  *    (Apple이 요구하는 JWS r‖s 포맷·DER이면 401). ASC env만 myTravel 앱 것으로 다름
  *    (ASC_APP_ID=6766147060). 키·이슈어는 같은 팀이라 공용.
  */
-interface ReviewRow {
+export interface ReviewRow {
   platform: 'appstore' | 'googleplay';
   storeReviewId: string;
   rating: number;
@@ -40,6 +40,36 @@ interface ListQuery {
   minRating?: number;
   limit: number;
   offset: number;
+}
+
+/**
+ * Google Play reviews.list의 한 리뷰(`comments[]` 구조)를 ReviewRow로 매핑한다.
+ * 🔴 사용자 코멘트(userComment)가 없는 리뷰(별점만)는 null 반환 → 호출부에서 skip.
+ *    각 리뷰의 comments[]는 userComment(사용자)와 developerComment(답글)를 담는다.
+ * 순수 함수(fetch 무관) — 매핑/skip 규칙을 단위 테스트로 고정하기 위해 분리.
+ */
+export function mapGooglePlayReview(rv: any): ReviewRow | null {
+  const comments = Array.isArray(rv?.comments) ? rv.comments : [];
+  const userC = comments.find((c: any) => c?.userComment)?.userComment;
+  const devC = comments.find((c: any) => c?.developerComment)?.developerComment;
+  if (!userC) return null; // 사용자 코멘트 없는 건 skip (별점만 제외)
+  const lastModSec = Number(userC.lastModified?.seconds ?? 0);
+  const replySec = Number(devC?.lastModified?.seconds ?? 0);
+  return {
+    platform: 'googleplay',
+    storeReviewId: String(rv.reviewId ?? ''),
+    rating: Number(userC.starRating) || 1,
+    title: null, // Play 리뷰엔 제목 없음
+    body: String(userC.text ?? ''),
+    author: rv.authorName ?? null,
+    territory: userC.reviewerLanguage ?? null,
+    appVersion: userC.appVersionName ?? null,
+    reviewCreatedAt: new Date((lastModSec || 0) * 1000),
+    reviewUpdatedAt: null,
+    developerReply: devC?.text ?? null,
+    replyUpdatedAt: replySec ? new Date(replySec * 1000) : null,
+    raw: rv,
+  };
 }
 
 @Injectable()
@@ -63,19 +93,48 @@ export class StoreReviewsService {
     }
   }
 
-  /** 수집 실행(수동 트리거/cron 공용). ASC 미설정이면 skip. */
-  async collectStoreReviews(): Promise<{ ios: number; upserted: number }> {
+  /**
+   * 수집 실행(수동 트리거/cron 공용). iOS·Android를 각각 독립 try-catch로 모아
+   * upsert 한다 — 한쪽 스토어 설정이 없거나 실패해도 다른 쪽 수집을 막지 않는다.
+   * 둘 다 미설정이면 skip.
+   */
+  async collectStoreReviews(): Promise<{ ios: number; android: number; upserted: number }> {
     const p8 = this.config.get<string>('ASC_P8');
     const keyId = this.config.get<string>('ASC_KEY_ID');
     const issuer = this.config.get<string>('ASC_ISSUER_ID');
     const appId = this.config.get<string>('ASC_APP_ID');
-    if (!p8 || !keyId || !issuer || !appId) {
-      this.logger.warn('store-reviews: ASC env not configured — skip');
-      return { ios: 0, upserted: 0 };
+    const gplaySa = this.config.get<string>('GPLAY_SA_JSON');
+    const gplayPkg = this.config.get<string>('GPLAY_PACKAGE_NAME');
+    const iosConfigured = !!(p8 && keyId && issuer && appId);
+    const androidConfigured = !!(gplaySa && gplayPkg);
+    if (!iosConfigured && !androidConfigured) {
+      this.logger.warn('store-reviews: neither ASC nor GPLAY env configured — skip');
+      return { ios: 0, android: 0, upserted: 0 };
     }
-    const rows = await this.collectAppStore(p8, keyId, issuer, appId);
-    await this.upsertRows(rows);
-    return { ios: rows.length, upserted: rows.length };
+
+    let ios = 0;
+    if (iosConfigured) {
+      try {
+        const rows = await this.collectAppStore(p8!, keyId!, issuer!, appId!);
+        await this.upsertRows(rows);
+        ios = rows.length;
+      } catch (e) {
+        this.logger.error(`store-reviews appstore collect failed: ${(e as Error).message}`);
+      }
+    }
+
+    let android = 0;
+    if (androidConfigured) {
+      try {
+        const rows = await this.collectGooglePlay(gplaySa!, gplayPkg!);
+        await this.upsertRows(rows);
+        android = rows.length;
+      } catch (e) {
+        this.logger.error(`store-reviews googleplay collect failed: ${(e as Error).message}`);
+      }
+    }
+
+    return { ios, android, upserted: ios + android };
   }
 
   // ── ES256 JWT (TTL < 20분 — Apple이 초과 시 거부) ──
@@ -147,6 +206,65 @@ export class StoreReviewsService {
         });
       }
       url = body?.links?.next ?? null;
+    }
+    return rows;
+  }
+
+  // ── RS256 JWT → OAuth2 access_token (Google 서비스계정) ──
+  // 🔴 iOS(ES256·ieee-p1363)와 다른 알고리즘: 서비스계정 private_key(PKCS#8 RSA)로
+  //    RSA-SHA256 서명(기본 PKCS#1). dsaEncoding을 쓰지 않는다.
+  private async gplayToken(saJson: string): Promise<string> {
+    const sa = JSON.parse(saJson) as { client_email: string; private_key: string };
+    const now = Math.floor(Date.now() / 1000);
+    const header = { alg: 'RS256', typ: 'JWT' };
+    const claim = {
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/androidpublisher',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    };
+    const input = `${this.b64url(JSON.stringify(header))}.${this.b64url(JSON.stringify(claim))}`;
+    const sig = crypto
+      .createSign('RSA-SHA256')
+      .update(input)
+      .sign(this.normalizeP8(sa.private_key));
+    const assertion = `${input}.${this.b64urlBytes(sig)}`;
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }),
+    });
+    if (!res.ok) throw new Error(`GPlay token ${res.status}`);
+    const tok: any = await res.json();
+    return String(tok.access_token);
+  }
+
+  // ── Android 수집: GET androidpublisher/v3/applications/{pkg}/reviews ──
+  // 🔴 Google Play는 댓글(userComment) 있는 최근 ~7일 리뷰만 반환 → 0건도 정상.
+  //    각 리뷰는 comments[] = userComment(사용자) + developerComment(답글).
+  private async collectGooglePlay(saJson: string, packageName: string): Promise<ReviewRow[]> {
+    const token = await this.gplayToken(saJson);
+    const rows: ReviewRow[] = [];
+    let pageToken: string | null = null;
+    for (let page = 0; page < 10; page++) {
+      const u = new URL(
+        `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/reviews`,
+      );
+      u.searchParams.set('maxResults', '100');
+      if (pageToken) u.searchParams.set('token', pageToken);
+      const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`GPlay reviews ${res.status}`);
+      const body: any = await res.json();
+      for (const rv of Array.isArray(body.reviews) ? body.reviews : []) {
+        const row = mapGooglePlayReview(rv);
+        if (row) rows.push(row);
+      }
+      pageToken = body?.tokenPagination?.nextPageToken ?? null;
+      if (!pageToken) break;
     }
     return rows;
   }
